@@ -11,6 +11,11 @@
             "name": "h2",
             "source": "./h2",
             "description": "어느 프로젝트에서나 쓰는 범용 스킬과 규칙."
+        },
+        {
+            "name": "sdd",
+            "source": "./sdd",
+            "description": "스펙 문서를 먼저 쓰고 그 문서를 따라 개발하는 프로젝트를 위한 스킬."
         }
     ]
 }
