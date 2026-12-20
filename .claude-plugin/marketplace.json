@@ -1,0 +1,16 @@
+{
+    "name": "hemoptysisheart",
+    "owner": {
+        "name": "H2"
+    },
+    "metadata": {
+        "description": "Claude Code용 플러그인 모음."
+    },
+    "plugins": [
+        {
+            "name": "h2",
+            "source": "./h2",
+            "description": "어느 프로젝트에서나 쓰는 범용 스킬과 규칙."
+        }
+    ]
+}

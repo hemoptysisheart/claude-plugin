@@ -5,7 +5,8 @@
   },
   "model": "fable",
   "enabledPlugins": {
-    "context7@anthropic-plugin-directory": true
+    "context7@anthropic-plugin-directory": true,
+    "h2@hemoptysisheart": true
   },
   "subagentPromptCacheTtl": "1h",
   "teammateMode": "in-process"
