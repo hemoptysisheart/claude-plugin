@@ -731,6 +731,126 @@ test_resume_design() {
     expect "debate is round_1 (got: $out)" [ "$(field debate)" = round_1 ] || return 1
 }
 
+# record_only_iteration {경우의 이름} {회차} {debate} : 이터레이션 브랜치의 첫 커밋이 기록에 그 회차의 항목만 더한 저장소를 만든다.
+#   이터레이션 스킬이 설계 스킬을 부르기 전에 하는 첫 커밋 (기록의 항목과 요약)과 같은 꼴이다.
+#   회차가 1보다 크면 앞 회차는 이슈 브랜치의 기록에 done으로 있다.
+record_only_iteration() {
+    local round=$2 debate=$3 items=() i
+    new_case "$1"
+    for ((i = 1; i < round; i++)); do
+        items+=("$i:done:done")
+    done
+    if [ "${#items[@]}" -gt 0 ]; then
+        write_record "${items[@]}"
+        commit_all 'Earlier iterations merged'
+    fi
+    start_iteration "$round"
+    write_record ${items[@]+"${items[@]}"} "$round:design:$debate"
+    commit_all "Iteration $round started with a summary"
+}
+
+test_write_draft_after_record_only_commit() {
+    # GIVEN 첫 이터레이션 브랜치의 기록에 design, draft인 항목이 있고, 이터레이션 브랜치에만 있는 커밋은 기록만 바꿨다
+    record_only_iteration write_draft_after_record_only_commit 1 draft
+    # WHEN 부르면
+    run design 7
+    # THEN 초안부터 쓰라고 낸다
+    expect_ok resume || return 1
+    expect "next is write_draft (got: $out)" [ "$(field next)" = write_draft ] || return 1
+    expect "iteration is 1 (got: $out)" [ "$(field iteration)" = 1 ] || return 1
+    expect "debate is draft (got: $out)" [ "$(field debate)" = draft ] || return 1
+}
+
+test_write_draft_after_record_only_commit_second_round() {
+    # GIVEN 첫 이터레이션이 이슈 브랜치의 기록에 done이고, 둘째 이터레이션 브랜치에만 있는 커밋은 기록에 둘째 항목만 더했다
+    record_only_iteration write_draft_after_record_only_commit_second_round 2 draft
+    # WHEN 부르면
+    run design 7
+    # THEN 초안부터 쓰라고 낸다
+    expect_ok resume || return 1
+    expect "next is write_draft (got: $out)" [ "$(field next)" = write_draft ] || return 1
+    expect "iteration is 2 (got: $out)" [ "$(field iteration)" = 2 ] || return 1
+}
+
+test_write_draft_after_two_record_only_commits() {
+    # GIVEN 이터레이션 브랜치에만 있는 커밋이 둘이고, 둘 다 기록만 바꿨다 (요약을 고친 커밋)
+    record_only_iteration write_draft_after_two_record_only_commits 1 draft
+    printf '%s\n' 'Summary edited' >> "$repo/$ISSUE_DIR/iteration.md"
+    commit_all 'Summary edited'
+    # WHEN 부르면
+    run design 7
+    # THEN 초안부터 쓰라고 낸다
+    expect_ok resume || return 1
+    expect "next is write_draft (got: $out)" [ "$(field next)" = write_draft ] || return 1
+}
+
+# draft_committed_case {경우의 이름} {바꿀 파일 (이슈 디렉토리 안의 경로)} : 기록만 바꾼 커밋 뒤에 설계 문서 하나를 바꾼 커밋이 더 있다.
+draft_committed_case() {
+    # GIVEN 기록만 바꾼 첫 커밋 뒤에 설계 문서 하나를 바꾼 커밋이 더 있다
+    record_only_iteration "$1" 1 draft
+    write_doc "$ISSUE_DIR/$2" written
+    commit_all 'Draft committed'
+    # WHEN 부르면
+    run design 7
+    # THEN 커밋된 초안에서 토론을 이으라고 낸다
+    expect_ok resume || return 1
+    expect "next is continue_debate (got: $out)" [ "$(field next)" = continue_debate ] || return 1
+    expect "debate is draft (got: $out)" [ "$(field debate)" = draft ] || return 1
+}
+
+test_continue_debate_after_prd_committed() { draft_committed_case continue_debate_after_prd_committed PRD.md; }
+test_continue_debate_after_decision_committed() {
+    draft_committed_case continue_debate_after_decision_committed decision/1-some_decision.md
+}
+test_continue_debate_after_plan_committed() { draft_committed_case continue_debate_after_plan_committed plan/README.md; }
+
+test_continue_debate_when_file_outside_issue_changed() {
+    # GIVEN 이터레이션 브랜치에만 있는 커밋이 기록과 함께 이슈 디렉토리 밖의 파일도 바꿨다
+    new_case continue_debate_when_file_outside_issue_changed
+    start_iteration 1
+    write_record 1:design:draft
+    write_file notes.txt $'note\n'
+    commit_all 'Record and another file'
+    # WHEN 부르면
+    run design 7
+    # THEN 지금처럼 토론을 이으라고 낸다
+    expect_ok resume || return 1
+    expect "next is continue_debate (got: $out)" [ "$(field next)" = continue_debate ] || return 1
+}
+
+test_continue_debate_round_1_after_record_only_commit() {
+    # GIVEN 이터레이션 브랜치에만 있는 커밋은 기록만 바꿨고, 그 회차의 debate가 round_1이다
+    record_only_iteration continue_debate_round_1_after_record_only_commit 1 round_1
+    # WHEN 부르면
+    run design 7
+    # THEN 지금처럼 토론을 이으라고 낸다
+    expect_ok resume || return 1
+    expect "next is continue_debate (got: $out)" [ "$(field next)" = continue_debate ] || return 1
+    expect "debate is round_1 (got: $out)" [ "$(field debate)" = round_1 ] || return 1
+}
+
+test_start_without_item_keeps_output() {
+    # GIVEN 첫 이터레이션 브랜치에 커밋이 없고 기록에 그 회차의 항목이 없다
+    new_case start_without_item_keeps_output
+    start_iteration 1
+    # WHEN 부르면
+    run design 7
+    # THEN 출력이 설명서에 적은 첫 이터레이션의 출력과 같다 (start, write_draft, debate 없음)
+    expect_ok start || return 1
+    expect "output equals the documented first-iteration output (got: $out)" \
+        jq_true '. == {"verdict":"start","next":"write_draft","issue":"7-sample_issue","changed_files":[],"branch":"issue/7-sample_issue/1/base","overview":"open","issue_branch":"issue/7-sample_issue/base","iteration":1,"parcels":[],"draft_files":[],"other_issue_files":[],"notices":[]}' || return 1
+}
+
+test_iterate_calls_design_after_record_only_commit() {
+    # GIVEN 이터레이션 브랜치에만 있는 커밋은 기록만 바꿨다
+    record_only_iteration iterate_calls_design_after_record_only_commit 1 draft
+    # WHEN 이터레이션 스킬로 부르면
+    run iterate 7
+    # THEN 지금처럼 설계 스킬을 부르라고 낸다
+    expect_ok resume || return 1
+    expect "next is call_design (got: $out)" [ "$(field next)" = call_design ] || return 1
+}
+
 test_execution_blocks_design() {
     # GIVEN 이터레이션 브랜치의 기록의 마지막 항목이 execution이다
     new_case execution_blocks_design
@@ -2178,8 +2298,9 @@ issue_case() {
     commit_all 'Start'
 }
 
-# issue_branch_at {이슈 디렉토리의 이름} {개요 (none, open, draft, plain)} : main에서 이슈 브랜치를 만든다. 지금 브랜치는 main으로 돌아온다.
-#   none : 개요를 커밋하지 않는다 (끊긴 시작). open, draft : 그 status로 개요를 커밋한다. plain : 프런트매터가 없는 개요를 커밋한다.
+# issue_branch_at {이슈 디렉토리의 이름} {개요 (none, plain, status의 값)} : main에서 이슈 브랜치를 만든다. 지금 브랜치는 main으로 돌아온다.
+#   none : 개요를 커밋하지 않는다 (끊긴 시작). plain : 프런트매터가 없는 개요를 커밋한다.
+#   그 밖의 값 (open, draft, done 등) : 그 status로 개요를 커밋한다. 규칙에 없는 값도 그대로 적는다.
 issue_branch_at() {
     local name=$1 overview=$2
     if [ "$overview" = none ]; then
@@ -2357,19 +2478,22 @@ test_issue_directory_ambiguous_without_branch() {
 }
 
 test_issue_interrupted_starts() {
-    # GIVEN 개요가 커밋되지 않은 이슈 브랜치 둘 (하나는 작업 트리에 초안이 있다)과 개요가 커밋된 이슈 브랜치 하나
+    # GIVEN 개요가 커밋되지 않은 이슈 브랜치 둘 (하나는 작업 트리에 초안이 있다), 개요가 draft로 커밋된 이슈 브랜치 하나,
+    #   개요가 open으로 커밋된 이슈 브랜치 하나
     issue_case issue_interrupted_starts
     issue_branch_at 6-started_issue open
+    issue_branch_at 7-committed_draft draft
     issue_branch_at 8-with_draft none
     issue_branch_at 9-without_draft none
     write_doc doc/issue/8-with_draft/README.md draft
     write_file doc/issue/9-without_draft/notes.txt $'note\n'
     # WHEN 둘째 인자 없이 부르면
     run issue
-    # THEN 끊긴 시작의 목록에 둘이 있고, 초안이 있는지가 실제와 같다. 다음 번호는 10이다
+    # THEN 끊긴 시작의 목록에 개요가 draft로 커밋된 것과 커밋되지 않은 것 셋이 있고, 초안이 작업 트리에 있는지와
+    #   커밋됐는지가 실제와 같다. 다음 번호는 10이다
     expect_ok start || return 1
-    expect "interrupted_starts lists the two (got: $out)" \
-        [ "$(field interrupted_starts)" = '[{"issue":"8-with_draft","branch":"issue/8-with_draft/base","draft":true},{"issue":"9-without_draft","branch":"issue/9-without_draft/base","draft":false}]' ] || return 1
+    expect "interrupted_starts lists the three (got: $out)" \
+        [ "$(field interrupted_starts)" = '[{"issue":"7-committed_draft","branch":"issue/7-committed_draft/base","draft":false,"draft_committed":true},{"issue":"8-with_draft","branch":"issue/8-with_draft/base","draft":true,"draft_committed":false},{"issue":"9-without_draft","branch":"issue/9-without_draft/base","draft":false,"draft_committed":false}]' ] || return 1
     expect "next_number is 10 (got: $out)" [ "$(field next_number)" = 10 ] || return 1
 }
 
@@ -2538,12 +2662,13 @@ issue_resume_case() {
     write_doc doc/issue/8-new_issue/README.md draft
     # WHEN 그 이슈를 둘째 인자로 부르면
     run issue "$2"
-    # THEN resume이고 초안이 있다
+    # THEN resume이고 초안이 있다. 초안은 커밋되어 있지 않다
     expect_ok resume || return 1
     expect "next is resume_start (got: $out)" [ "$(field next)" = resume_start ] || return 1
     expect "issue is 8-new_issue (got: $out)" [ "$(field issue)" = 8-new_issue ] || return 1
     expect "issue_branch is issue/8-new_issue/base (got: $out)" [ "$(field issue_branch)" = issue/8-new_issue/base ] || return 1
     expect "draft is true (got: $out)" [ "$(field draft)" = true ] || return 1
+    expect "draft_committed is false (got: $out)" jq_true '.draft_committed == false' || return 1
 }
 
 test_issue_resume_number() { issue_resume_case number 8; }
@@ -2557,10 +2682,12 @@ test_issue_resume_without_draft() {
     issue_branch_at 8-new_issue none
     # WHEN 그 이슈를 둘째 인자로 부르면
     run issue 8
-    # THEN resume이고 초안이 없다
+    # THEN resume이고 초안이 작업 트리에도 커밋에도 없다
     expect_ok resume || return 1
+    expect "next is resume_start (got: $out)" [ "$(field next)" = resume_start ] || return 1
     # field는 false를 빈 글로 찍으므로 jq로 직접 견준다.
     expect "draft is false (got: $out)" jq_true '.draft == false' || return 1
+    expect "draft_committed is false (got: $out)" jq_true '.draft_committed == false' || return 1
 }
 
 test_issue_started_on_branch() {
@@ -2585,15 +2712,70 @@ test_issue_started_without_front_matter() {
     expect_blocked issue_started || return 1
 }
 
-test_issue_overview_draft_on_branch() {
-    # GIVEN 개요가 draft로 커밋된 이슈 브랜치
-    issue_case issue_overview_draft_on_branch
+test_issue_resume_committed_draft_on_issue_branch() {
+    # GIVEN 개요가 draft로 커밋된 이슈 브랜치에 있다 (작업 트리에 그 개요가 있다)
+    issue_case issue_resume_committed_draft_on_issue_branch
+    issue_branch_at 8-draft_issue draft
+    g switch -q issue/8-draft_issue/base
+    # WHEN 그 이슈를 둘째 인자로 부르면
+    run issue 8
+    # THEN overview_draft로 막지 않고 끊긴 시작을 잇는다. 초안은 작업 트리에 있고 커밋되어 있다
+    expect_ok resume || return 1
+    expect "next is resume_start (got: $out)" [ "$(field next)" = resume_start ] || return 1
+    expect "issue_branch is issue/8-draft_issue/base (got: $out)" [ "$(field issue_branch)" = issue/8-draft_issue/base ] || return 1
+    expect "draft is true (got: $out)" [ "$(field draft)" = true ] || return 1
+    expect "draft_committed is true (got: $out)" jq_true '.draft_committed == true' || return 1
+}
+
+test_issue_resume_committed_draft_from_other_branch() {
+    # GIVEN 개요가 draft로 커밋된 이슈 브랜치가 있고, 작업 트리에 그 개요가 없는 main에 있다
+    issue_case issue_resume_committed_draft_from_other_branch
     issue_branch_at 8-draft_issue draft
     # WHEN 그 이슈를 둘째 인자로 부르면
     run issue 8
-    # THEN 이미 있는 코드 overview_draft다
-    expect_blocked overview_draft || return 1
+    # THEN 끊긴 시작을 잇는다. 작업 트리에 초안은 없지만 커밋되어 있다
+    expect_ok resume || return 1
+    expect "next is resume_start (got: $out)" [ "$(field next)" = resume_start ] || return 1
+    expect "draft is false (got: $out)" jq_true '.draft == false' || return 1
+    expect "draft_committed is true (got: $out)" jq_true '.draft_committed == true' || return 1
 }
+
+test_issue_started_with_done_overview() {
+    # GIVEN 개요가 done으로 커밋된 이슈 브랜치
+    issue_case issue_started_with_done_overview
+    issue_branch_at 8-done_issue done
+    # WHEN 그 이슈를 둘째 인자로 부르면
+    run issue 8
+    # THEN 이미 시작된 이슈다
+    expect_blocked issue_started || return 1
+}
+
+test_issue_started_with_unreadable_status() {
+    # GIVEN 개요의 status가 규칙에 없는 값으로 커밋된 이슈 브랜치
+    issue_case issue_started_with_unreadable_status
+    issue_branch_at 8-odd_issue unknown
+    # WHEN 그 이슈를 둘째 인자로 부르면
+    run issue 8
+    # THEN status를 읽을 수 없어도 개요가 커밋되어 있으므로 이미 시작된 이슈다
+    expect_blocked issue_started || return 1
+}
+
+# committed_draft_other_skill_case {스킬} : 개요가 draft로 커밋된 이슈 브랜치에서 이슈 스킬이 아닌 스킬로 부르면 overview_draft다.
+committed_draft_other_skill_case() {
+    # GIVEN 이슈 스킬이 초안을 커밋한 이슈 브랜치 (개요는 draft, 나머지 설계 문서는 내용 없음, 기록은 빈 목록)
+    new_case "committed_draft_blocks_$1"
+    write_doc "$ISSUE_DIR/README.md" draft
+    commit_all 'Commit the draft overview'
+    # WHEN 그 브랜치에서 부르면
+    run "$1" 7
+    # THEN blocked이고 개요가 draft라는 코드다
+    expect_blocked overview_draft || return 1
+    expect "file is the overview (got: $out)" [ "$(field file)" = "$ISSUE_DIR/README.md" ] || return 1
+}
+
+test_committed_draft_blocks_design() { committed_draft_other_skill_case design; }
+test_committed_draft_blocks_execute() { committed_draft_other_skill_case execute; }
+test_committed_draft_blocks_iterate() { committed_draft_other_skill_case iterate; }
 
 test_issue_started_on_current_branch() {
     # GIVEN 이슈 브랜치는 없고, 지금 브랜치에 이슈 5의 개요가 커밋되어 있다

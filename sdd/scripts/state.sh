@@ -72,14 +72,16 @@
 #     start_point_reason : start_point가 없을 때, 정하지 못한 까닭의 코드
 #     default_remote     : 기본 브랜치를 읽는 원격. origin이 있으면 origin, 없고 원격이 하나뿐이면 그것. 정하지 못했으면 없다
 #     remotes            : 원격의 이름의 목록 (받아 올 원격)
-#     interrupted_starts : 끊긴 시작 (로컬의 이슈 브랜치 가운데 개요가 커밋되지 않은 것)의 목록.
-#                          {"issue" (이슈 디렉토리의 이름), "branch" (이슈 브랜치), "draft" (작업 트리에 개요가 있는지 true, false)}
+#     interrupted_starts : 끊긴 시작 (로컬의 이슈 브랜치 가운데 개요가 커밋되지 않았거나 status: draft로 커밋된 것)의 목록.
+#                          {"issue" (이슈 디렉토리의 이름), "branch" (이슈 브랜치), "draft" (작업 트리에 개요가 있는지 true, false),
+#                           "draft_committed" (그 이슈 브랜치에 개요가 draft로 커밋되어 있는지 true, false)}
 #     next_number_dirs   : 작업 트리의 doc/issue 아래에서 이름이 {next_number}-로 시작하는 디렉토리의 이름. 심볼릭 링크는 넣지 않는다
 #     next_number_symlinks : 작업 트리의 doc/issue 아래에서 이름이 {next_number}-로 시작하는 심볼릭 링크의 이름. 따라가지 않는다
 #   interrupted_starts의 draft는 작업 트리의 이슈 디렉토리와 개요가 심볼릭 링크가 아니고 개요가 보통 파일일 때만 true다
 #   이슈 스킬 (issue)이 더하는 필드. 둘째 인자가 있을 때
 #     issue_branch   : 맞는 이슈 브랜치
 #     draft          : resume일 때, 작업 트리에 그 이슈의 개요가 있는지 (true, false)
+#     draft_committed : resume일 때, 그 이슈 브랜치에 개요가 draft로 커밋되어 있는지 (true, false)
 #     issue_branches : reason이 issue_branch_ambiguous일 때, 맞는 이슈 브랜치의 목록
 #   TODO 스킬 (todo)이 더하는 필드. verdict는 start와 blocked뿐이다
 #     todo_names    : start일 때, doc/todo 바로 아래에서 쓰인 이름 (디렉토리, 파일, 심볼릭 링크) 가운데 이름이 영어 소문자, 숫자, _만으로
@@ -114,13 +116,14 @@
 #                         iteration_record_mismatch, iteration_commits_without_record, parcel_status_on_iteration_branch,
 #                         parcel_number_duplicate, parcel_waits_invalid, parcel_waits_cycle, earlier_parcel_stopped,
 #                         only_unrunnable_parcels
-#               issue - rules_missing, overview_draft, issue_started, nothing_to_resume, issue_branch_ambiguous,
+#               issue - rules_missing, issue_started, nothing_to_resume, issue_branch_ambiguous,
 #                       next_number_too_large (둘째 인자가 없고, 센 번호 가운데 가장 큰 수가 999999999라 다음 번호가 열 자리다).
 #                       읽는 git의 명령 (git remote, git for-each-ref, git ls-tree)이나 이슈의 색인을 읽는 명령
 #                       (head, git cat-file blob)이 실패하면 repository_unreadable이다. 상한에서 읽기를 멈춘 것은 실패가 아니다.
 #                       공통 가운데 issue_directory_missing과 issue_not_found는 내지 않는다. document_path_symlink는
 #                       doc/issue/README.md도 가린다. issue_ambiguous와 issue_symlink는 둘째 인자가 있을 때만 낸다.
-#                       no_branch는 reason으로 내지 않는다
+#                       no_branch는 reason으로 내지 않는다. 개요가 draft로 커밋된 이슈 브랜치는 overview_draft로 막지 않고
+#                       끊긴 시작으로 낸다
 #               todo - git_missing, not_git_repository, not_repository_root, repository_unreadable, document_path_symlink,
 #                      rules_missing (h2/markdown.md, h2/readme.md 가운데 없는 것이 missing_rules에 있다)뿐이다.
 #                      document_path_symlink는 doc/issue 대신 doc, doc/README.md, doc/todo, doc/todo/README.md를 가린다.
@@ -1002,6 +1005,30 @@ commits_only_on() {
     fi
 }
 
+# only_record_changed {이슈 브랜치} {이터레이션 브랜치} : 이터레이션 브랜치에만 있는 커밋들이 바꾼 파일이 이 이슈의 이터레이션의 기록뿐이다.
+#   이터레이션 스킬이 설계 스킬을 부르기 전에 하는 첫 커밋 (기록의 항목과 요약)만 있고 초안을 커밋하지 않은 것을 가린다.
+#   커밋마다 diff-tree로 부모와 견주어, 기록 밖의 경로에 바뀐 것이 있으면 아니다. 머지 커밋은 부모마다 견준다 (-m).
+#   첫 커밋은 빈 트리와 견준다 (--root). 기록의 경로는 이슈 디렉토리의 이름 (꼴을 확인한 것)으로 지은 것이다.
+#   아무 파일도 바꾸지 않은 빈 커밋은 기록 밖에 바뀐 것이 없으므로 기록만 바꾼 것으로 본다.
+#   커밋이 하나도 없으면 아니다. git의 명령이 실패하면 blocked다.
+only_record_changed() {
+    local commit count=0 result
+    while IFS= read -r commit; do
+        [[ $commit =~ $RE_OBJECT_ID ]] || blocked repository_unreadable
+        count=$((count + 1))
+        # 커밋 하나를 받은 diff-tree는 --quiet여도 바뀐 것이 있으면 커밋의 이름을 찍어서, 표준 출력을 버린다.
+        g diff-tree --quiet --no-commit-id -r -m --root --no-renames "$commit" -- . ":(exclude,literal)$record_path" > /dev/null
+        result=$?
+        if [ "$result" -eq 1 ]; then
+            return 1
+        fi
+        if [ "$result" -ne 0 ]; then
+            blocked repository_unreadable
+        fi
+    done < <(g rev-list "refs/heads/$1..refs/heads/$2" || printf '%s\n' 'rev-list-failed')
+    [ "$count" -gt 0 ]
+}
+
 # collect_round_branches {앞부분} : {앞부분}/ 아래의 브랜치 가운데 {회차}/{나머지}인 것의 나머지 부분을 round_branches에 둔다.
 #   {앞부분}/{회차}/base는 이터레이션 브랜치, {앞부분}/{회차}/{parcel}은 parcel 브랜치다.
 #   이름이 꼴에 맞지 않는 브랜치는 옮기지 않고 센다. 한 번의 실행에서 한 번만 부른다.
@@ -1654,8 +1681,13 @@ run_design() {
         item_status=${item_rest%%:*}
         case $item_status in
             design)
+                # 항목이 draft이고 이터레이션 브랜치에만 있는 커밋이 기록만 바꿨으면, 이터레이션 스킬이 첫 커밋 (기록의 항목과 요약)만
+                # 하고 설계 스킬을 부른 것이다. 초안이 아직 없으므로 초안부터 쓴다. verdict는 커밋된 항목을 잇는 것이라 resume이다.
                 verdict=resume
                 next=continue_debate
+                if [ "${item_rest#*:}" = draft ] && only_record_changed "$issue_branch" "$branch"; then
+                    next=write_draft
+                fi
                 put_string debate "${item_rest#*:}"
                 ;;
             execution)
@@ -1916,7 +1948,7 @@ run_iterate() {
 #
 # 둘째 인자가 없으면 새 이슈를 시작할 수 있는지를 낸다. 공통의 확인을 지나면 다음 번호가 열 자리가 될 때 (next_number_too_large)와
 # 읽는 git의 명령이 실패할 때 (repository_unreadable)만 blocked이고, 그 밖에는 start다.
-#   interrupted_starts : 끊긴 시작 (로컬의 이슈 브랜치 가운데 그 브랜치에 개요가 커밋되지 않은 것)
+#   interrupted_starts : 끊긴 시작 (로컬의 이슈 브랜치 가운데 그 브랜치에 개요가 커밋되지 않았거나 draft로 커밋된 것)
 #   next_number        : 작업 트리의 색인, 기본 시작점의 색인, 로컬과 원격의 이슈 브랜치에 있는 번호 가운데 가장 큰 수에 1을 더한 수.
 #                        색인이 둘 다 없으면 색인 대신 지금 브랜치 (HEAD)와 기본 시작점에 커밋된 doc/issue 아래의 디렉토리를 센다.
 #   start_point        : 기본 시작점의 참조. 정하지 못했으면 없고, 그 까닭을 start_point_reason에 낸다.
@@ -1925,6 +1957,8 @@ run_iterate() {
 #   next_number_dirs   : 작업 트리의 doc/issue 아래에서 이름이 {다음 번호}-로 시작하는 디렉토리의 이름.
 # 둘째 인자가 있으면 그 이슈의 시작을 이을 수 있는지를 낸다.
 #   글을 먼저 로컬의 이슈 브랜치의 {번호}-{이름}과 견주고, 맞는 브랜치가 없을 때만 지금 브랜치에 커밋된 doc/issue의 디렉토리와 견준다.
+#   맞는 이슈 브랜치에 개요가 draft로 커밋되어 있으면 다른 스킬처럼 overview_draft로 막지 않고 resume이다 (draft_committed가 true).
+#   이슈 스킬은 초안을 커밋하면서 쓰기 때문이다. 개요가 open, done이거나 status를 읽을 수 없으면 issue_started다.
 
 # 아래 배열은 로컬의 이슈 브랜치마다 하나씩, 참조의 이름의 차례로 든다.
 ib_branch=()    # 브랜치의 이름 issue/{번호}-{이름}/base
@@ -1985,6 +2019,12 @@ overview_committed() {
         blocked repository_unreadable
     fi
     [ "$found" = yes ]
+}
+
+# overview_draft_committed {참조} {이슈 디렉토리의 이름} : 그 커밋에 그 이슈의 개요가 status: draft로 있다.
+#   status를 읽을 수 없는 개요 (프런트매터를 쓰기 전에 시작한 이슈 등)는 draft로 커밋된 것이 아니다.
+overview_draft_committed() {
+    read_status "$1" "doc/issue/$2/README.md" 'draft open done' && [ "$status_value" = draft ]
 }
 
 # has_worktree_overview {이슈 디렉토리의 이름} : 작업 트리에 그 이슈의 개요가 보통 파일로 있다 (커밋했는지와 상관없다).
@@ -2154,7 +2194,8 @@ resume_issue() {
         blocked issue_branch_ambiguous
     fi
 
-    # 맞는 이슈 브랜치가 하나다. 그 브랜치에 개요가 커밋되어 있으면 이미 시작된 이슈다.
+    # 맞는 이슈 브랜치가 하나다. 그 브랜치에 개요가 커밋되지 않았거나 draft로 커밋되어 있으면 끊긴 시작이다.
+    # 그 밖의 개요가 커밋되어 있으면 이미 시작된 이슈다.
     if [ "${#matched[@]}" -eq 1 ]; then
         i=${matched[0]}
         issue=${ib_dir[i]}
@@ -2163,19 +2204,23 @@ resume_issue() {
         put_string issue "$issue"
         put_string issue_branch "${ib_branch[i]}"
         check_issue_symlink
+        local draft_committed=false
         if overview_committed "refs/heads/${ib_branch[i]}" "$issue"; then
-            # 개요의 status가 draft로 커밋되어 있으면 다른 스킬과 같은 코드로 알린다.
+            # 이슈 스킬은 초안을 커밋하면서 쓰므로, draft로 커밋된 개요는 그 스킬이 잇는 끊긴 시작이다.
+            # 다른 스킬은 지금처럼 overview_draft로 막힌다 (read_head_record_and_overview, run_iterate).
             # status를 읽지 못하는 개요 (프런트매터를 쓰기 전에 시작한 이슈 등)도 커밋되어 있으므로 이미 시작된 이슈다.
-            if read_status "refs/heads/${ib_branch[i]}" "$overview_path" 'draft open done' && [ "$status_value" = draft ]; then
-                blocked_at overview_draft "$overview_path" "${ib_branch[i]}"
+            if ! overview_draft_committed "refs/heads/${ib_branch[i]}" "$issue"; then
+                blocked_at issue_started "$overview_path" "${ib_branch[i]}"
             fi
-            blocked_at issue_started "$overview_path" "${ib_branch[i]}"
+            draft_committed=true
         fi
+        # draft는 작업 트리만 말한다. 다른 브랜치에서 부르면 초안이 커밋되어 있어도 false일 수 있다.
         if has_worktree_overview "$issue"; then
             put draft true
         else
             put draft false
         fi
+        put draft_committed "$draft_committed"
         finish resume resume_start
     fi
 
@@ -2263,20 +2308,29 @@ start_issue_facts() {
     done
 
     # 3. 로컬의 이슈 브랜치의 번호와 끊긴 시작. 원격을 따르는 참조에만 있는 이슈 브랜치는 끊긴 시작이 아니다.
+    #    끊긴 시작은 개요가 커밋되지 않았거나 draft로 커밋된 이슈 브랜치다. 그 밖의 개요가 커밋된 것은 이미 시작된 이슈다.
+    local draft_committed
     collect_issue_branches
     i=0
     while [ "$i" -lt "${#ib_branch[@]}" ]; do
         consider_number "${ib_number[i]}"
+        draft_committed=''
         if ! overview_committed "refs/heads/${ib_branch[i]}" "${ib_dir[i]}"; then
+            draft_committed=false
+        elif overview_draft_committed "refs/heads/${ib_branch[i]}" "${ib_dir[i]}"; then
+            draft_committed=true
+        fi
+        if [ -n "$draft_committed" ]; then
             quote "${ib_dir[i]}"
             object="{\"issue\":$quoted"
             quote "${ib_branch[i]}"
             object+=",\"branch\":$quoted"
             if has_worktree_overview "${ib_dir[i]}"; then
-                object+=',"draft":true}'
+                object+=',"draft":true'
             else
-                object+=',"draft":false}'
+                object+=',"draft":false'
             fi
+            object+=",\"draft_committed\":$draft_committed}"
             objects+=("$object")
         fi
         i=$((i + 1))

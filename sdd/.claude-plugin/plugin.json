@@ -1,7 +1,7 @@
 {
     "name": "sdd",
     "description": "스펙 문서를 먼저 쓰고 그 문서를 따라 개발하는 프로젝트를 위한 스킬.",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "author": {
         "name": "H2"
     },
